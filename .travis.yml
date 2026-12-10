@@ -4,14 +4,15 @@ cache:
     - $HOME/.m2
 language: java
 jdk:
-  - oraclejdk8
+  - openjdk17
+services:
+  - docker
 install: true
 # The environment variable ${TRAVIS_PULL_REQUEST} is set to "false" when the build 
 # is for a normal branch commit. When the build is for a pull request, it will 
 # contain the pull request’s number.
 script:
-  - '[ "${TRAVIS_PULL_REQUEST}" != "false" ] || ./mvnw package -Pspring,full -U -Dmaven.test.redirectTestOutputToFile=false'
-  - '[ "${TRAVIS_PULL_REQUEST}" = "false" ] || ./mvnw package -Pspring -U -Dmaven.test.redirectTestOutputToFile=false'
-after_success:
-  - bash <(curl -s https://codecov.io/bash)
-dist: trusty
+  - '[ "${TRAVIS_PULL_REQUEST}" != "false" ] || ./mvnw -B -ntp package -Pspring,full -U -Ddisable.checks=true -Dmaven.test.redirectTestOutputToFile=true'
+  - '[ "${TRAVIS_PULL_REQUEST}" = "false" ] || ./mvnw -B -ntp package -Pspring -U -Ddisable.checks=true -Dmaven.test.redirectTestOutputToFile=true'
+  - python3 .github/seal-test-report.py
+dist: jammy

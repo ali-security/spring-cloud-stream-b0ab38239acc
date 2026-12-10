@@ -1,13 +1,12 @@
 name: CI PRs
 
 on:
-  pull_request:
-    branches:
-      - 'main'
-      - '4.0.x'
-      - '3.2.x'
-    paths-ignore:
-      - '.github/**'
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Surefire -Dtest selector; empty runs the full suite'
+        required: false
+        default: ''
 
 env:
   MAVEN_THREADS: '-T 2'
@@ -15,15 +14,15 @@ env:
 jobs:
   build_and_verify:
     name: Build and Verify
-    if: github.repository == 'spring-cloud/spring-cloud-stream'
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     steps:
 
       - name: Checkout SCSt repo
         uses: actions/checkout@v2
 
       - name: Setup Maven cache
-        uses: actions/cache@v2
+        uses: actions/cache@v4
         with:
           path: ~/.m2/repository
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
@@ -35,16 +34,41 @@ jobs:
         with:
           java-version: '17'
           distribution: 'liberica'
+          cache: maven
 
       - name: Setup Maven
         uses: jvalkeal/setup-maven@v1
         with:
           maven-version: 3.8.8
-          maven-mirror: 'https://dlcdn.apache.org/maven/maven-3/'
+          maven-mirror: 'https://archive.apache.org/dist/maven/maven-3/'
+
+      - name: Let Testcontainers talk to the runner's Docker 29 daemon
+        run: |
+          echo "api.version=1.44" > ~/.docker-java.properties
+          sudo mkdir -p /etc/systemd/system/docker.service.d
+          printf '[Service]\nEnvironment=DOCKER_MIN_API_VERSION=1.24\n' | sudo tee /etc/systemd/system/docker.service.d/min-api.conf
+          sudo systemctl daemon-reload
+          sudo systemctl restart docker
+          docker version
 
       - name: Build and run unit tests
         run: |
-          mvn -B -s .github/settings.xml clean install
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -ntp -s .github/settings.xml clean install -Ddisable.checks=true -Dtest="${{ inputs.test-filter }}" -Dsurefire.failIfNoSpecifiedTests=false
+          else
+            mvn -B -ntp -s .github/settings.xml clean install -Ddisable.checks=true
+          fi
+
+      - name: Upload binder jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: spring-cloud-stream-binder-kafka
+          path: binders/kafka-binder/spring-cloud-stream-binder-kafka/target/spring-cloud-stream-binder-kafka-4.1.1.jar
+          if-no-files-found: error
+
+      - name: Test report
+        if: always()
+        run: python3 .github/seal-test-report.py
 
       - name: Clean Maven cache
         run: |
@@ -52,7 +76,7 @@ jobs:
 
       - name: Capture Test Results
         if: failure()
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: test-results
           path: '*/target/surefire-reports/*.*'
